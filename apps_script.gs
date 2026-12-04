@@ -58,8 +58,11 @@ function doPost(e) {
 
 function collect_() {
   const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
-  const start = new Date(today + 'T00:00:00+07:00');
-  const end = new Date(start.getTime() + 2 * 86400000);
+  // Lấy lịch cả tuần này (Thứ Hai → Chủ Nhật) + ngày mai
+  const t0 = new Date(today + 'T00:00:00+07:00');
+  const wd = Number(Utilities.formatDate(new Date(), TZ, 'u'));  // 1 = Thứ Hai ... 7 = Chủ Nhật
+  const start = new Date(t0.getTime() - (wd - 1) * 86400000);
+  const end = new Date(Math.max(start.getTime() + 7 * 86400000, t0.getTime() + 2 * 86400000));
 
   const events = [];
   CalendarApp.getAllCalendars().forEach(function (cal) {

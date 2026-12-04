@@ -193,8 +193,9 @@ def parse_payload(data: dict, today: date) -> tuple[list[Event], list[Task]]:
             if d1 <= d0:
                 d1 = d0 + timedelta(days=1)
             d = d0
+            ws = today - timedelta(days=today.weekday())   # giữ cả tuần này (cho bố cục "tuan") + ngày mai
             while d < d1:
-                if today <= d <= today + timedelta(days=1):
+                if ws <= d <= max(ws + timedelta(days=6), today + timedelta(days=1)):
                     ev = Event(e["title"], None, None, e.get("location", ""), name)
                     ev.__dict__["day"] = d
                     events.append(ev)
@@ -464,7 +465,7 @@ def load_sample(path: str, today: date) -> tuple[list[Event], list[Task]]:
 
     def parse(v):
         off = 0
-        if v.startswith("+"):
+        if v[0] in "+-":
             o, v = v.split(" ", 1)
             off = int(o)
         hh, mm = map(int, v.split(":"))
@@ -642,6 +643,174 @@ def due_tag(t: Task, today: date):
     return f"{t.due.day}/{t.due.month}"
 
 
+# ---------------------------------------------------------------- bố cục "tuan": lịch hôm nay + lịch tuần kiểu Notion Calendar
+TODAY_BG = 236   # nền cột hôm nay (xám rất nhạt)
+
+
+def _lanes(evs):
+    """Chia các sự kiện chồng giờ thành làn song song: trả về [(event, lane, số làn của cụm)]."""
+    out, cluster, lanes_end, cl_end = [], [], [], None
+    for e in sorted(evs, key=lambda e: (e.start, e.end)):
+        if cl_end is not None and e.start >= cl_end:
+            n = len(lanes_end)
+            out += [(x, k, n) for x, k in cluster]
+            cluster, lanes_end, cl_end = [], [], None
+        k = next((i for i, t in enumerate(lanes_end) if t <= e.start), None)
+        if k is None:
+            lanes_end.append(e.end)
+            k = len(lanes_end) - 1
+        else:
+            lanes_end[k] = e.end
+        cluster.append((e, k))
+        cl_end = e.end if cl_end is None else max(cl_end, e.end)
+    n = len(lanes_end)
+    out += [(x, k, n) for x, k in cluster]
+    return out
+
+
+def draw_week_layout(d, y, events, now, footer_y):
+    today = now.date()
+    f_sub = font("Regular", 28)
+
+    # ============ LỊCH HÔM NAY (danh sách)
+    ev_today = sorted([e for e in events if event_day(e) == today], key=lambda e: (not e.all_day, e.start or now))
+    nxt = next((e for e in ev_today if not e.all_day and e.end > now), None)
+    y = section_title(d, y, "Lịch hôm nay", f"{len(ev_today)} sự kiện" if ev_today else "")
+    time_w, row_h, max_rows = 230, 44, 4
+    f_ev, f_evb = font("Regular", 30), font("SemiBold", 30)
+    shown = list(ev_today)
+    while len(shown) > max_rows:   # thiếu chỗ: bỏ sự kiện đã qua trước
+        past_i = next((k for k, x in enumerate(shown) if not x.all_day and x.end <= now), None)
+        shown.pop(past_i if past_i is not None else -1)
+    if not ev_today:
+        d.text((MARGIN, y), "Hôm nay không có sự kiện.", font=f_ev, fill=MID)
+        y += row_h
+    for e in shown:
+        past = (not e.all_day) and e.end <= now
+        tf = f_evb if e is nxt else f_ev
+        when = "Cả ngày" if e.all_day else f"{hm(e.start)}–{hm(e.end)}"
+        title = fit(d, e.title, tf, W - 2 * MARGIN - time_w)
+        if e is nxt:   # đánh dấu sự kiện sắp tới / đang diễn ra
+            d.rounded_rectangle([MARGIN - 14, y + 4, MARGIN - 6, y + 30], radius=3, fill=BLACK)
+        d.text((MARGIN, y), when, font=font("Medium", 26), fill=LIGHT if past else DARK)
+        d.text((MARGIN + time_w, y - 2), title, font=tf, fill=LIGHT if past else BLACK)
+        if past:
+            d.line([(MARGIN + time_w, y + 19), (MARGIN + time_w + d.textlength(title, font=tf), y + 19)], fill=LIGHT, width=2)
+        y += row_h
+    if len(ev_today) > len(shown):
+        d.text((MARGIN, y), f"+ {len(ev_today) - len(shown)} sự kiện khác", font=font("Regular", 24), fill=MID)
+        y += 34
+    y += 22
+
+    # ============ TUẦN NÀY (lưới giờ x 7 ngày)
+    ws = today - timedelta(days=today.weekday())
+    days = [ws + timedelta(days=i) for i in range(7)]
+    we = days[-1]
+    y = section_title(d, y, "Tuần này", f"{ws.day}/{ws.month} – {we.day}/{we.month}")
+    axis_w = 44
+    x0 = MARGIN + axis_w
+    cw = (W - MARGIN - x0) / 7
+    col_x = [x0 + cw * i for i in range(7)]
+
+    # tiêu đề ngày: T2 / 30
+    f_dl, f_dn = font("Medium", 20), font("SemiBold", 28)
+    for i, day in enumerate(days):
+        cx = col_x[i] + cw / 2
+        is_today = day == today
+        d.text((cx, y + 10), THU_NGAN[i], font=f_dl, fill=BLACK if is_today else MID, anchor="mm")
+        if is_today:
+            d.ellipse([cx - 22, y + 26, cx + 22, y + 70], fill=BLACK)
+        d.text((cx, y + 48), str(day.day), font=f_dn, fill=WHITE if is_today else (MID if day < today else BLACK), anchor="mm")
+    y += 80
+
+    # dải sự kiện cả ngày (tối đa 2 dòng)
+    allday = {day: [e for e in events if e.all_day and event_day(e) == day] for day in days}
+    rows = min(2, max((len(v) for v in allday.values()), default=0))
+    if rows:
+        f_ad = font("Medium", 17)
+        for i, day in enumerate(days):
+            items = allday[day]
+            for r in range(min(rows, len(items))):
+                label = items[r].title if r < rows - 1 or len(items) <= rows else f"+{len(items) - r} nữa"
+                bx0, by0 = col_x[i] + 3, y + r * 27
+                d.rounded_rectangle([bx0, by0, bx0 + cw - 6, by0 + 23], radius=5,
+                                    fill=BLACK if day == today else PALE)
+                d.text((bx0 + 6, by0 + 12), fit(d, label, f_ad, cw - 16), font=f_ad,
+                       fill=WHITE if day == today else BLACK, anchor="lm")
+        y += rows * 27 + 6
+
+    # khung giờ: tự co theo sự kiện trong tuần, tối thiểu 8h–18h
+    timed = [e for e in events if not e.all_day and ws <= e.start.date() <= we]
+    h0 = min([8] + [e.start.hour for e in timed])
+    h1 = max([18] + [min(24, e.end.hour + (1 if e.end.minute or e.end.date() > e.start.date() else 0)) for e in timed])
+    h0, h1 = max(0, h0), min(24, max(h1, h0 + 4))
+    gt, gb = y + 4, footer_y - 14
+    ph = (gb - gt) / (h1 - h0)
+
+    def ty(dt):
+        hrs = dt.hour + dt.minute / 60
+        return gt + (min(max(hrs, h0), h1) - h0) * ph
+
+    ti = days.index(today)
+    d.rounded_rectangle([col_x[ti], gt, col_x[ti] + cw, gb], radius=1, fill=TODAY_BG)
+    f_hr = font("Regular", 17)
+    step = 1 if ph >= 24 else 2
+    for h in range(h0, h1 + 1):
+        yy = gt + (h - h0) * ph
+        d.line([(x0, yy), (W - MARGIN, yy)], fill=PALE, width=1)
+        if (h - h0) % step == 0 and h < h1:
+            d.text((x0 - 8, yy), f"{h}h", font=f_hr, fill=MID, anchor="rm")
+    for i in range(8):
+        xx = x0 + cw * i
+        d.line([(xx, gt), (xx, gb)], fill=PALE, width=1)
+
+    # vạch "bây giờ" trên cột hôm nay
+    nh = now.hour + now.minute / 60
+    if h0 <= nh <= h1:
+        yn = gt + (nh - h0) * ph
+        d.line([(col_x[ti], yn), (col_x[ti] + cw, yn)], fill=BLACK, width=3)
+        d.ellipse([col_x[ti] - 6, yn - 6, col_x[ti] + 6, yn + 6], fill=BLACK)
+
+    f_bt, f_bm = font("SemiBold", 17), font("Regular", 15)
+    for i, day in enumerate(days):
+        day_ev = []
+        for e in timed:
+            if e.start.date() != day:
+                continue
+            end = e.end if e.end.date() == day else datetime.combine(day, time(23, 59), TZ)
+            day_ev.append(Event(e.title, e.start, max(end, e.start + timedelta(minutes=15)), e.location, e.calendar))
+        for e, lane, n in _lanes(day_ev):
+            lw = (cw - 4) / n
+            bx0 = col_x[i] + 2 + lane * lw
+            bx1 = bx0 + lw - 2
+            by0, by1 = ty(e.start) + 1, max(ty(e.end) - 1, ty(e.start) + 16)
+            past = e.end <= now
+            if day == today and not past:
+                fill, txt, sub = BLACK, WHITE, PALE
+            elif past:
+                fill, txt, sub = WHITE, MID, LIGHT
+            else:
+                fill, txt, sub = PALE, BLACK, DARK
+            d.rounded_rectangle([bx0, by0, bx1, by1], radius=5, fill=fill,
+                                outline=LIGHT if past else None, width=1)
+            if fill == PALE:   # vạch trái kiểu Notion
+                d.rounded_rectangle([bx0, by0, bx0 + 4, by1], radius=2, fill=BLACK)
+            inner = bx1 - bx0 - 10
+            avail = by1 - by0 - 4
+            if avail < 14 or inner < 12:
+                continue
+            lines = max(1, int(avail // 20))
+            show_time = lines >= 3 and inner > 40
+            tl = wrap(d, e.title, f_bt, inner, max_lines=lines - (1 if show_time else 0))
+            ty0 = by0 + 3
+            for ln in tl:
+                d.text((bx0 + 7, ty0), ln, font=f_bt, fill=txt)
+                ty0 += 20
+            if show_time:
+                d.text((bx0 + 7, ty0), hm(e.start), font=f_bm, fill=sub)
+
+
+
 def render(events: list[Event], tasks: list[Task], now: datetime, weather: Weather | None = None) -> Image.Image:
     from lunar import solar_to_lunar, year_name
 
@@ -685,6 +854,13 @@ def render(events: list[Event], tasks: list[Task], now: datetime, weather: Weath
             y = draw_claude(d, y, CLAUDE_USAGE, now)
             d.line([(MARGIN, y), (W - MARGIN, y)], fill=PALE, width=2)
             y += 28
+
+    if LAYOUT == "tuan":
+        footer_y = H - 64
+        draw_week_layout(d, y, events, now, footer_y)
+        d.line([(MARGIN, footer_y), (W - MARGIN, footer_y)], fill=LIGHT, width=2)
+        d.text((MARGIN, footer_y + 16), f"Cập nhật {now.strftime('%H:%M %d/%m')}", font=font("Regular", 24), fill=MID)
+        return img
 
     ev_today = sorted([e for e in events if event_day(e) == today], key=lambda e: (not e.all_day, e.start or now))
     ev_tom = sorted([e for e in events if event_day(e) == tomorrow], key=lambda e: (not e.all_day, e.start or now))
