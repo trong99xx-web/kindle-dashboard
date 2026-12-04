@@ -56,6 +56,8 @@ jobs:
           DASH_TITLE: "Claude"
           # Cỡ chữ: 1.3 mặc định, nhỏ hơn thì hiện được nhiều việc hơn
           DASH_SCALE: "1.3"
+          # Kich thuoc man Kindle (Paperwhite 2 = 758x1024; de trong = 1236x1648)
+          DASH_SIZE: "758x1024"
           DASH_FABLE_KEY: ${{ vars.DASH_FABLE_KEY }}
           SECRET_PATH: ${{ secrets.SECRET_PATH }}
         run: |

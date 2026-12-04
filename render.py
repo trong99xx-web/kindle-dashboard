@@ -831,6 +831,16 @@ def main():
             events, tasks = fetch_google(now.date())
         weather = fetch_weather()
     img = render(events, tasks, now, weather)
+    # Kindle đời cũ có màn nhỏ hơn (vd Paperwhite 2: 758x1024): thu nhỏ vừa khung, căn giữa trên nền trắng
+    size = os.environ.get("DASH_SIZE", "").lower().strip()
+    if size and "x" in size:
+        tw, th = (int(v) for v in size.split("x", 1))
+        if (tw, th) != img.size:
+            r = min(tw / img.width, th / img.height)
+            small = img.resize((round(img.width * r), round(img.height * r)), Image.LANCZOS)
+            canvas = Image.new(img.mode, (tw, th), 255)
+            canvas.paste(small, ((tw - small.width) // 2, (th - small.height) // 2))
+            img = canvas
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, optimize=True)
