@@ -1,6 +1,6 @@
 #!/bin/sh
 # Vòng lặp dashboard: bật Wi-Fi → tải PNG → hiển thị bằng eips → tắt Wi-Fi → ngủ (RTC) → lặp lại.
-# Được chạy nền bởi documents/Dashboard.sh. Thoát: bấm nút nguồn 1 lần (dự phòng: giữ ~40 giây để khởi động lại).
+# Được chạy nền bởi documents/Dashboard.sh. Thoát: chạm màn hình 2–3 lần, hoặc bấm nút nguồn khi máy đang ngủ (dự phòng: giữ ~40 giây để khởi động lại).
 # Cách tắt giao diện, đánh thức bằng RTC dựa theo usetrmnl/trmnl-kindle (MIT).
 
 DIR="${DASH_DIR:-/mnt/us/dashboard}"
@@ -12,6 +12,18 @@ log() {
   echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
   # giữ log nhỏ
   if [ "$(wc -c < "$LOG")" -gt 200000 ]; then tail -n 300 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; fi
+}
+
+GOV=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+
+# Trả CPU về chế độ bình thường (không để kẹt ở powersave làm Kindle chậm)
+restore_cpu() {
+  avail=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors 2>/dev/null)
+  for g in "$ORIG_GOV" ondemand interactive conservative performance; do
+    [ -n "$g" ] && [ "$g" != powersave ] || continue
+    case " $avail " in *" $g "*) echo "$g" > "$GOV" 2>/dev/null && return ;; esac
+  done
+  echo ondemand > "$GOV" 2>/dev/null
 }
 
 wifi() { lipc-set-prop com.lab126.cmd wirelessEnable "$1" 2>/dev/null; }
@@ -30,7 +42,9 @@ init() {
     stop lab126_gui >/dev/null 2>&1
   }
   initctl stop webreader >/dev/null 2>&1
-  { echo powersave > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; } 2>/dev/null
+  # Hạ CPU xuống mức tiết kiệm pin khi chạy dashboard (nhớ mức cũ để trả lại lúc thoát)
+  ORIG_GOV=$(cat "$GOV" 2>/dev/null)
+  { echo powersave > "$GOV"; } 2>/dev/null
   lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 }
 
@@ -193,6 +207,7 @@ exit_dashboard() {
   echo 0 > "$RTC/wakealarm" 2>/dev/null
   eips -c
   eips 1 1 "Dang thoat dashboard, cho chut..."
+  restore_cpu
   lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
   wifi 1
   /etc/init.d/framework start 2>/dev/null || {

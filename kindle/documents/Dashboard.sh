@@ -2,7 +2,7 @@
 # Name: Dashboard Lich & Todo
 
 # Bấm vào "sách" này trong thư viện để bật màn hình dashboard.
-# Muốn quay lại Kindle bình thường: bấm nút nguồn 1 lần (không được thì giữ ~40 giây).
+# Muốn quay lại Kindle bình thường: chạm màn hình 2–3 lần (không được thì giữ ~40 giây).
 
 DIR=/mnt/us/dashboard
 
@@ -25,7 +25,7 @@ if pgrep -f "$DIR/loop.sh" >/dev/null 2>&1; then
 fi
 
 echo "Dang bat dashboard..."
-echo "Thoat: bam nut nguon 1 lan."
+echo "Thoat: cham man hinh 2-3 lan."
 sleep 3
 # chạy nền, tách khỏi tiến trình giao diện để không bị dừng theo
 if command -v setsid >/dev/null 2>&1; then
