@@ -107,17 +107,51 @@ go_to_sleep() {
   RTC=/sys/class/rtc/rtc1
   [ -d "$RTC" ] || RTC=/sys/class/rtc/rtc0
   wake_at=$(( $(date +%s) + secs ))
-  # đặt báo thức RTC rồi ngủ sâu; nếu không được thì sleep thường
+  # Đang sạc/cắm USB thì Kindle không ngủ sâu được → chờ thường
+  if is_charging; then
+    log "Đang sạc → chờ thường (không ngủ sâu)"
+    wait_awake "$wake_at"
+    return
+  fi
+  # đặt báo thức RTC rồi ngủ sâu
+  t0=$(date +%s)
   if { echo 0 > "$RTC/wakealarm" &&
        echo "+${secs}" > "$RTC/wakealarm" &&
        echo mem > /sys/power/state; } 2>/dev/null; then
-    # Tỉnh dậy sớm hơn giờ hẹn quá 60 giây = có người bấm nút nguồn → thoát dashboard
-    if [ "$(date +%s)" -lt $(( wake_at - 60 )) ]; then
+    now=$(date +%s)
+    if [ $(( now - t0 )) -lt 20 ]; then
+      # Quay về gần như ngay = ngủ sâu không thành công (không phải bấm nút) → chờ thường
+      log "Ngủ sâu không được → chờ thường"
+      echo 0 > "$RTC/wakealarm" 2>/dev/null
+      wait_awake "$wake_at"
+    elif [ "$now" -lt $(( wake_at - 60 )) ]; then
+      # Đã ngủ thật rồi tỉnh sớm hơn giờ hẹn = có người bấm nút nguồn → thoát dashboard
       exit_dashboard
     fi
   else
-    sleep "$secs"
+    wait_awake "$wake_at"
   fi
+}
+
+is_charging() {
+  [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ] && return 0
+  for f in /sys/class/power_supply/*/status; do
+    [ -r "$f" ] || continue
+    case "$(cat "$f" 2>/dev/null)" in Charging|Full) return 0 ;; esac
+  done
+  return 1
+}
+
+# Chờ (không ngủ sâu) tới thời điểm $1; bấm nút nguồn trong lúc chờ → thoát dashboard
+wait_awake() {
+  until_ts=$1
+  while [ "$(date +%s)" -lt "$until_ts" ]; do
+    c0=$(date +%s)
+    ev=$(lipc-wait-event -s 10 com.lab126.powerd goingToScreenSaver 2>/dev/null)
+    case "$ev" in *goingToScreenSaver*) exit_dashboard ;; esac
+    # lipc-wait-event không có / trả về ngay → ngủ bù cho đủ 10 giây
+    [ $(( $(date +%s) - c0 )) -lt 5 ] && sleep 10
+  done
 }
 
 exit_dashboard() {
